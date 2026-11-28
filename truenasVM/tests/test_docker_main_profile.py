@@ -2,7 +2,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-import yaml
+from ruamel.yaml import YAML
 
 
 ROOT = Path(__file__).parents[1]
@@ -24,8 +24,8 @@ class DockerMainProfileTests(unittest.TestCase):
         self.assertLessEqual(len(names.truenas_hostname("a" * 80)), 63)
 
     def test_portainer_is_the_only_compose_service(self):
-        compose_path = ROOT / "ansible/core_profiles/databases/files/compose.yml"
-        compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+        compose_path = ROOT / "profiles/databases/files/compose.yml"
+        compose = YAML(typ="safe").load(compose_path.read_text(encoding="utf-8"))
         self.assertEqual(set(compose["services"]), {"portainer"})
         portainer = compose["services"]["portainer"]
         self.assertEqual(portainer["image"], "portainer/portainer-ce:latest")
@@ -34,10 +34,10 @@ class DockerMainProfileTests(unittest.TestCase):
 
     def test_pgvector_compose_matches_database_contract(self):
         template = (
-            ROOT / "ansible/core_profiles/databases/templates/postgres-compose.yml.j2"
+            ROOT / "profiles/databases/templates/postgres-compose.yml.j2"
         ).read_text(encoding="utf-8")
-        variables = yaml.safe_load(
-            (ROOT / "ansible/core_profiles/databases/vars.yml").read_text(
+        variables = YAML(typ="safe").load(
+            (ROOT / "profiles/databases/settings.yml").read_text(
                 encoding="utf-8"
             )
         )
@@ -54,11 +54,11 @@ class DockerMainProfileTests(unittest.TestCase):
         self.assertEqual(variables["docker_main_postgres_password"], "fenkil")
         self.assertEqual(variables["docker_main_postgres_uid"], 999)
         self.assertEqual(variables["docker_main_postgres_gid"], 999)
-        init_sql = (ROOT / "ansible/core_profiles/databases/files/init.sql").read_text(
+        init_sql = (ROOT / "profiles/databases/files/init.sql").read_text(
             encoding="utf-8"
         )
         self.assertIn("CREATE EXTENSION IF NOT EXISTS vector;", init_sql)
-        playbook = (ROOT / "ansible/core_profiles/databases/site.yml").read_text(
+        playbook = (ROOT / "profiles/databases/playbook.yml").read_text(
             encoding="utf-8"
         )
         self.assertIn("mode: \"0644\"", playbook)
@@ -95,31 +95,27 @@ class DockerMainProfileTests(unittest.TestCase):
 
     def test_core_setup_checks_storage_before_assignment_and_never_applies_it(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        setup = makefile.split("setup-core: require-vm", 1)[1].split("\nbackup-now:", 1)[0]
+        setup = makefile.split("setup-core: require-vm", 1)[1].split("\n\n", 1)[0]
         self.assertLess(setup.index("core-storage-preflight"), setup.index("inventory"))
         self.assertLess(setup.index("core-storage-preflight"), setup.index("resolve --vm"))
         self.assertNotIn("backup-storage-apply", setup)
 
     def test_profile_change_checks_required_storage_before_assignment(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        change = makefile.split("change-core-profile: require-vm require-profile", 1)[1].split(
-            "\nsuggest:", 1
-        )[0]
+        change = makefile.split("change-core-profile: require-vm require-profile", 1)[1].split("\n\n", 1)[0]
         self.assertLess(change.index("requires-backup"), change.index("core_profiles.py change"))
         self.assertIn("backup-storage-check", change)
         self.assertNotIn("backup-storage-apply", change)
 
     def test_databases_backup_is_explicitly_opt_in(self):
-        metadata_path = ROOT / "ansible/core_profiles/databases/profile.json"
-        metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
-        self.assertFalse(metadata["requires_backup_storage"])
-        variables = yaml.safe_load(
-            (ROOT / "ansible/core_profiles/databases/vars.yml").read_text(
+        variables = YAML(typ="safe").load(
+            (ROOT / "profiles/databases/settings.yml").read_text(
                 encoding="utf-8"
             )
         )
+        self.assertFalse(variables["requires_backup_storage"])
         self.assertFalse(variables["docker_main_backup_enabled"])
-        playbook = (ROOT / "ansible/core_profiles/databases/site.yml").read_text(
+        playbook = (ROOT / "profiles/databases/playbook.yml").read_text(
             encoding="utf-8"
         )
         self.assertIn("when: docker_main_backup_enabled | bool", playbook)

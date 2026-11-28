@@ -6,13 +6,16 @@ services:
     container_name: vaultwarden
     restart: always
     environment:
+      DOMAIN: https://10.0.10.30:8077
+      ROCKET_TLS: '{certs="/tls/cert.pem",key="/tls/key.pem"}'
       # You can adjust these environment variables as needed
       WEBSOCKET_ENABLED: 'true'  # Enable websockets for live sync (optional)
       ADMIN_TOKEN: '553e78er3faca4aefb078ec72063d5229332f'  # Set your admin token for accessing admin interface
     volumes:
       - /home/fenkil/pcData/vaultwarden/vw-data:/data  # Persist the data
+      - /home/fenkil/pcData/vaultwarden/tls/server:/tls:ro
     ports:
-      - "8077:80"  # Expose Vaultwarden on port 8080, you can change this
+      - "8077:80"
     networks:
       - vaultwarden_net
 

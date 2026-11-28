@@ -1,0 +1,23 @@
+core_profile: mcp-docs
+
+network:
+  ip_address: 10.0.203.50
+  nic_attach: enp3s0
+
+hardware:
+  vcpus: 2
+  memory_mb: 4096
+  disk_size_gb: 40
+  storage_pool: WD1TB
+
+installation:
+  provisioning_phase: bootstrap  # Managed by make provision-base.
+  ssh_public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII9ofPms4PjqtSedprBchsKVzZMJJI4WJZinSDpQcfAf fen@gmail.com
+
+guest:
+  vm_packages:
+    - cron
+    - curl
+  vm_ssh_password_auth: false
+  vm_enable_media_autofs: false
+  vm_enable_dotfiles: false

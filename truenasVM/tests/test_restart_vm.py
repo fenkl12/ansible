@@ -11,15 +11,18 @@ sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location("restart_vm", SCRIPTS / "restart_vm.py")
 restart = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(restart)
+import vm_config
 sys.path.pop(0)
 
 
 class RestartTests(unittest.TestCase):
     def deployment(self, root: Path) -> None:
-        path = root / "deployments" / "test_IP40"
+        path = root / "vms" / "test_IP40"
         path.mkdir(parents=True)
-        (path / "deployment.auto.tfvars.json").write_text(
-            '{"vm_name": "test_IP40"}\n', encoding="utf-8"
+        (path / "vm.yml").write_text(
+            "network:\n  ip_address: 10.0.203.40\n"
+            "installation:\n  ssh_public_key: ssh-ed25519 test\n",
+            encoding="utf-8",
         )
 
     @patch.object(restart.time, "sleep")
@@ -35,7 +38,7 @@ class RestartTests(unittest.TestCase):
             [{"id": 40, "status": {"state": "RUNNING"}}],
             [{"id": 40, "status": {"state": "RUNNING"}}],
         ]
-        with tempfile.TemporaryDirectory() as directory, patch.object(restart, "ROOT", Path(directory)):
+        with tempfile.TemporaryDirectory() as directory, patch.object(vm_config, "ROOT", Path(directory)):
             self.deployment(Path(directory))
             restart.restart("test_IP40")
 
@@ -62,7 +65,7 @@ class RestartTests(unittest.TestCase):
             [{"id": 40, "status": {"state": "RUNNING"}}],
             [{"id": 40, "status": {"state": "RUNNING"}}],
         ]
-        with tempfile.TemporaryDirectory() as directory, patch.object(restart, "ROOT", Path(directory)):
+        with tempfile.TemporaryDirectory() as directory, patch.object(vm_config, "ROOT", Path(directory)):
             self.deployment(Path(directory))
             restart.restart("test_IP40")
 
@@ -110,7 +113,7 @@ class RestartTests(unittest.TestCase):
                     123,
                     [{"id": 123, "state": state, "error": "guest did not stop"}],
                 ]
-                with tempfile.TemporaryDirectory() as directory, patch.object(restart, "ROOT", Path(directory)):
+                with tempfile.TemporaryDirectory() as directory, patch.object(vm_config, "ROOT", Path(directory)):
                     self.deployment(Path(directory))
                     with self.assertRaisesRegex(restart.RestartError, "guest did not stop"):
                         restart.restart("test_IP40")

@@ -7,47 +7,25 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import re
 import sys
+from collections.abc import Mapping
 from typing import Any
+
+import vm_config
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FLEET = ROOT / "fleet.json"
-DEPLOYMENTS = ROOT / "deployments"
-PROFILES = ROOT / "ansible" / "core_profiles"
-BUILD = ROOT / "build"
-PROFILE_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
-VM_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*_IP\d{1,3}$")
+PROFILES = ROOT / "profiles"
 
 
 class ProfileError(RuntimeError):
     pass
 
 
-def load_fleet() -> dict[str, Any]:
-    if not FLEET.is_file():
-        return {"deployments": {}}
-    return json.loads(FLEET.read_text(encoding="utf-8"))
-
-
-def atomic_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temporary.replace(path)
-
-
 def validate_profile_name(profile: str) -> str:
-    if not PROFILE_RE.fullmatch(profile):
+    if not vm_config.PROFILE_RE.fullmatch(profile):
         raise ProfileError("Profile names must use lowercase kebab-case")
     return profile
-
-
-def validate_vm_name(vm: str) -> str:
-    if not VM_RE.fullmatch(vm):
-        raise ProfileError("Invalid deployment name")
-    return vm
 
 
 def profile_path(profile: str) -> Path:
@@ -56,26 +34,18 @@ def profile_path(profile: str) -> Path:
 
 def require_profile(profile: str) -> Path:
     path = profile_path(profile)
-    missing = [name for name in ("site.yml", "vars.yml", "profile.json") if not (path / name).is_file()]
+    missing = [name for name in ("playbook.yml", "settings.yml") if not (path / name).is_file()]
     if missing:
         raise ProfileError(f"Unknown or incomplete core profile {profile}: missing {', '.join(missing)}")
     return path
 
 
-def fleet_entry(vm: str, fleet: dict[str, Any]) -> dict[str, Any]:
-    validate_vm_name(vm)
-    if not (DEPLOYMENTS / vm / "deployment.auto.tfvars.json").is_file():
-        raise ProfileError(f"Unknown deployment: {vm}")
-    try:
-        return fleet["deployments"][vm]
-    except KeyError as exc:
-        raise ProfileError(f"Deployment is missing from fleet registry: {vm}") from exc
-
-
 def select_profile(vm: str, requested: str | None) -> str:
-    fleet = load_fleet()
-    entry = fleet_entry(vm, fleet)
-    current = entry.get("core_profile")
+    return select_for_config(vm, vm_config.load_vm(vm), requested)
+
+
+def select_for_config(vm: str, config: Mapping[str, Any], requested: str | None) -> str:
+    current = config.get("core_profile")
     if current:
         require_profile(current)
         if requested and requested != current:
@@ -90,33 +60,30 @@ def select_profile(vm: str, requested: str | None) -> str:
 
 
 def assign_profile(vm: str, requested: str | None) -> str:
-    selected = select_profile(vm, requested)
-    fleet = load_fleet()
-    entry = fleet_entry(vm, fleet)
-    if entry.get("core_profile"):
+    vm_config.load_vm(vm)
+    with vm_config.config_lock(vm):
+        config = vm_config.load_vm(vm)
+        selected = select_for_config(vm, config, requested)
+        if not config.get("core_profile"):
+            config["core_profile"] = selected
+            vm_config.write_yaml(vm_config.vm_file(vm), config)
         return selected
-    entry["core_profile"] = selected
-    atomic_json(FLEET, fleet)
-    return selected
 
 
-def profile_metadata(profile: str) -> dict[str, Any]:
-    path = require_profile(profile) / "profile.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    required = data.get("requires_backup_storage")
-    if not isinstance(required, bool):
+def profile_metadata(profile: str) -> Mapping[str, Any]:
+    path = require_profile(profile) / "settings.yml"
+    data = vm_config.load_yaml(path)
+    if not isinstance(data, Mapping) or not isinstance(data.get("requires_backup_storage"), bool):
         raise ProfileError(f"Invalid requires_backup_storage value in {path.relative_to(ROOT)}")
     return data
 
 
 def base_marker(vm: str) -> Path:
-    return BUILD / validate_vm_name(vm) / "base-configured.json"
+    return vm_config.build_dir(vm) / "base-configured.json"
 
 
 def require_base(vm: str) -> None:
-    validate_vm_name(vm)
-    if not (DEPLOYMENTS / vm / "deployment.auto.tfvars.json").is_file():
-        raise ProfileError(f"Unknown deployment: {vm}")
+    vm_config.load_vm(vm)
     if not base_marker(vm).is_file():
         raise ProfileError(f"Base configuration has not completed for {vm}; run make provision-base VM={vm}")
 
@@ -126,18 +93,18 @@ def cmd_create(args: argparse.Namespace) -> None:
     if target.exists():
         raise ProfileError(f"Core profile already exists: {args.profile}")
     target.mkdir(parents=True)
-    (target / "vars.yml").write_text(
-        "---\n# Declare profile-specific variables here.\n", encoding="utf-8"
+    (target / "settings.yml").write_text(
+        "---\nrequires_backup_storage: false\n\n# Declare profile-specific variables here.\n",
+        encoding="utf-8",
     )
-    atomic_json(target / "profile.json", {"requires_backup_storage": False})
-    (target / "site.yml").write_text(
+    (target / "playbook.yml").write_text(
         "---\n"
         f"- name: Configure {args.profile} core profile\n"
         "  hosts: all\n"
         "  become: true\n"
         "  gather_facts: true\n"
         "  vars_files:\n"
-        "    - vars.yml\n"
+        "    - settings.yml\n"
         "  tasks:\n"
         "    - name: Confirm core profile scaffold\n"
         "      ansible.builtin.debug:\n"
@@ -162,9 +129,7 @@ def cmd_requires_backup(args: argparse.Namespace) -> None:
 
 def cmd_change(args: argparse.Namespace) -> None:
     require_profile(args.profile)
-    fleet = load_fleet()
-    entry = fleet_entry(args.vm, fleet)
-    current = entry.get("core_profile")
+    current = vm_config.load_vm(args.vm).get("core_profile")
     if current == args.profile:
         print(f"{args.vm} is already assigned to {args.profile}")
         return
@@ -175,20 +140,20 @@ def cmd_change(args: argparse.Namespace) -> None:
         )
         if input(prompt).strip().lower() not in {"y", "yes"}:
             raise ProfileError("Profile change cancelled")
-    entry["core_profile"] = args.profile
-    atomic_json(FLEET, fleet)
+    with vm_config.config_lock(args.vm):
+        config = vm_config.load_vm(args.vm)
+        if config.get("core_profile") != current:
+            raise ProfileError(f"The profile for {args.vm} changed while this command was running. Retry.")
+        config["core_profile"] = args.profile
+        vm_config.write_yaml(vm_config.vm_file(args.vm), config)
     print(f"Assigned {args.vm} to {args.profile}")
     print("For a strictly clean profile transition, rebuild the VM before reconciliation.")
 
 
 def cmd_mark_base(args: argparse.Namespace) -> None:
-    validate_vm_name(args.vm)
-    if not (DEPLOYMENTS / args.vm / "deployment.auto.tfvars.json").is_file():
-        raise ProfileError(f"Unknown deployment: {args.vm}")
-    atomic_json(
-        base_marker(args.vm),
-        {"vm": args.vm, "configured_at": datetime.now(timezone.utc).isoformat()},
-    )
+    vm_config.load_vm(args.vm)
+    marker = {"vm": args.vm, "configured_at": datetime.now(timezone.utc).isoformat()}
+    vm_config.atomic_write(base_marker(args.vm), json.dumps(marker, indent=2) + "\n")
     print(f"Recorded successful base configuration for {args.vm}")
 
 
@@ -231,7 +196,7 @@ def main() -> None:
     args = parser().parse_args()
     try:
         args.func(args)
-    except (ProfileError, OSError, json.JSONDecodeError) as exc:
+    except (ProfileError, vm_config.ConfigError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 

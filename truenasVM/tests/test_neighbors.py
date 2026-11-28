@@ -1,11 +1,15 @@
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("neighbor_factory", Path(__file__).parents[1] / "scripts/vm_factory.py")
+SCRIPTS = Path(__file__).parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+SPEC = importlib.util.spec_from_file_location("neighbor_factory", SCRIPTS / "vm_factory.py")
 factory = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(factory)
+sys.path.pop(0)
 
 
 class NeighborTests(unittest.TestCase):

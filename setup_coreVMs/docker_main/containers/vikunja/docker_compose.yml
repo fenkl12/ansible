@@ -9,10 +9,11 @@ services:
       VIKUNJA_DATABASE_TYPE: postgres
       VIKUNJA_DATABASE_USER: vikunja
       VIKUNJA_DATABASE_DATABASE: vikunja
-      GOMODCACHE: /tmp/gomodcache
+      XDG_CACHE_HOME: /tmp/vikunja-cache
     ports:
       - 8123:3456
     volumes:
+      # The host attachment directory must be writable by Vikunja's UID 1000.
       - /home/fenkil/pcData/vikunja/files:/app/vikunja/files
     depends_on:
       db:

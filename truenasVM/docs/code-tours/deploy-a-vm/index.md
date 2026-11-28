@@ -26,8 +26,8 @@ flowchart LR
 1. Run all commands from the repository root.
 2. Replace `web_IP40` below with the exact name selected by `make new-vm`.
 3. `make plan` is a preview; `make provision-base` makes real TrueNAS changes.
-4. `deployments/<vm>/` holds lasting VM configuration and infrastructure state.
-5. `build/<vm>/` holds generated inventory, SSH host information, and progress markers.
+4. `vms/<vm>/vm.yml` holds the VM configuration and `profiles/<profile>/` holds its core setup.
+5. `.state/vms/<vm>/` holds OpenTofu state. `build/<vm>/` holds generated inputs and progress markers.
 
 ## Step-by-step process
 
@@ -39,8 +39,8 @@ cd /home/fenkil/pcData/ansible/truenasVM
 
 ### 2. Prepare the required tools
 
-Install the software listed in `docs/USAGE.md`, then install the pinned Ansible
-collections:
+Install the software listed in `docs/USAGE.md`, then install the Python dependency and pinned
+Ansible collections.
 
 ```bash
 make dependencies
@@ -83,24 +83,16 @@ export VM_SSH_PUBLIC_KEY=/path/to/your/key.pub
 make new-vm
 ```
 
-Enter a short base name such as `web`. The program checks TrueNAS, the fleet
-registry, network neighbors, and ping results, then offers candidate names and IP
+Enter a short base name such as `web`. The program checks TrueNAS, registered VMs,
+network neighbors, and ping results, then offers candidate names and IP
 addresses. A possible selection is `web_IP40` at `10.0.203.40`.
 
-Registration creates:
-
-```text
-deployments/web_IP40/deployment.auto.tfvars.json
-deployments/web_IP40/ansible-vars.yml
-```
-
-It also adds the VM to `fleet.json`.
+Registration creates `vms/web_IP40/vm.yml`.
 
 ### 5. Review the lasting configuration
 
 ```bash
-sed -n '1,200p' deployments/web_IP40/deployment.auto.tfvars.json
-sed -n '1,200p' deployments/web_IP40/ansible-vars.yml
+sed -n '1,200p' vms/web_IP40/vm.yml
 ```
 
 Confirm the VM name, IP address, CPU count, memory, disk size, storage pool, and
@@ -175,8 +167,7 @@ database profile:
 make setup-core VM=web_IP40 PROFILE=databases
 ```
 
-The first successful assignment is recorded in `fleet.json`. Later runs resolve the
-saved profile automatically:
+The first assignment is recorded as `core_profile` in `vms/web_IP40/vm.yml`. Later runs use that value.
 
 ```bash
 make setup-core VM=web_IP40
@@ -208,7 +199,7 @@ make setup-core VM=databases_IP40 PROFILE=databases
 make preview VM=databases_IP40
 ```
 
-Afterward, the lasting definition is under `deployments/databases_IP40/`, while
+Afterward, the VM's definition is in `vms/databases_IP40/vm.yml`, and
 generated connection files and completion markers are under `build/databases_IP40/`.
 
 ## Safe practice exercise
@@ -220,7 +211,7 @@ make list
 make vm-status VM=<existing-deployment-name>
 ```
 
-Before opening the files, predict which values will come from `deployments/<vm>/`
+Before opening the files, predict which values will come from `vms/<vm>/vm.yml`
 and which progress markers will come from `build/<vm>/`. Do not run `provision-base`,
 `apply`, or a destruction command for this exercise.
 
@@ -240,7 +231,8 @@ and which progress markers will come from `build/<vm>/`. Do not run `provision-b
 - `Makefile`: `new-vm`, `plan`, `provision-base`, `inventory`, `configure-base`,
   `setup-core`, `preview`, `reconcile`, and `vm-status` targets.
 - `scripts/vm_factory.py`: `register()`, `cmd_inventory()`, `cmd_list()`, and
-  deployment validation.
+  address discovery.
+- `scripts/vm_config.py` reads VM definitions and generates tool inputs.
 - `scripts/installer_boot.py`: installer preparation, installation, and completion
   marker handling.
 - `scripts/truenas_ops.py`: preflight, readiness checks, verification, and status.
@@ -255,7 +247,7 @@ Verified from the current repository:
 
 - `provision-base` is the complete base installation path.
 - `deploy` is a base-only alias.
-- OpenTofu variables and per-VM state live under `deployments/<vm>/`.
+- OpenTofu reads generated variables from `build/<vm>/` and uses state under `.state/vms/<vm>/`.
 - Ansible inventory, SSH host keys, and completion markers live under `build/<vm>/`.
 - Core-profile setup requires a successfully configured base.
 

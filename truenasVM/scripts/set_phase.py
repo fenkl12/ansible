@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
 """Set a deployment's persistent provisioning phase."""
 
-import json
-from pathlib import Path
 import sys
 
-if len(sys.argv) != 3 or sys.argv[2] not in {"install", "bootstrap"}:
-    raise SystemExit("usage: set_phase.py <deployment-name> <install|bootstrap>")
-path = Path(__file__).resolve().parents[1] / "deployments" / sys.argv[1] / "deployment.auto.tfvars.json"
-data = json.loads(path.read_text())
-data["provisioning_phase"] = sys.argv[2]
-path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-print(f"{sys.argv[1]} phase={sys.argv[2]}")
+import vm_config
+
+
+def main() -> int:
+    if len(sys.argv) != 3 or sys.argv[2] not in vm_config.PHASES:
+        raise SystemExit("usage: set_phase.py <deployment-name> <install|bootstrap>")
+    vm, phase = sys.argv[1:]
+    try:
+        vm_config.load_vm(vm)
+        with vm_config.config_lock(vm):
+            config = vm_config.load_vm(vm)
+            config["installation"]["provisioning_phase"] = phase
+            vm_config.write_yaml(vm_config.vm_file(vm), config)
+        print(f"{vm} phase={phase}")
+        return 0
+    except (vm_config.ConfigError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 

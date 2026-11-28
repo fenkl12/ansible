@@ -17,6 +17,8 @@ from urllib.parse import quote
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import vm_config
+
 ROOT = Path(__file__).resolve().parents[1]
 SECRET_FILE = ROOT / ".secrets/truenas.env"
 API_URL = "https://10.0.203.171/api/v2.0"
@@ -66,10 +68,10 @@ def api(endpoint: str, payload: Any | None = None, method: str | None = None) ->
 
 
 def deployment(name: str) -> dict[str, Any]:
-    path = ROOT / "deployments" / name / "deployment.auto.tfvars.json"
-    if not path.is_file():
-        raise OpsError(f"Unknown deployment: {name}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return vm_config.tofu_inputs(name, vm_config.load_vm(name))
+    except vm_config.ConfigError as exc:
+        raise OpsError(str(exc)) from exc
 
 
 def file_stat(path: str) -> dict[str, Any]:
@@ -274,7 +276,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     expected_dataset = zvol_name(item)
     datasets = {entry.get("id") for entry in api("pool/dataset")}
     completion = ROOT / "build" / args.vm / "installer-complete.json"
-    state_file = ROOT / "deployments" / args.vm / "terraform.tfstate"
+    state_file = vm_config.state_file(args.vm)
     devices = []
     if vm:
         devices = [
@@ -398,7 +400,7 @@ def main() -> int:
         args = parser.parse_args()
         args.func(args)
         return 0
-    except (OpsError, KeyboardInterrupt) as exc:
+    except (OpsError, OSError, KeyboardInterrupt) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

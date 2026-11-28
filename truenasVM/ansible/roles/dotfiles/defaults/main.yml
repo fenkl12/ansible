@@ -3,6 +3,10 @@ dotfiles_user: fenkil
 dotfiles_repo: http://10.0.10.20:7000/fenkil/dotfiles.git
 dotfiles_version: main
 dotfiles_directory: "/home/{{ dotfiles_user }}/dotfiles"
-dotfiles_nested_playbooks: []
+dotfiles_nested_playbooks:
+  - ansible_localPc/stow_zshrc.yml
+  - ansible_localPc/stow_nvim.yml
+  - ansible_localPc/stow_codex.yml
+  - ansible_localPc/stow_myScripts.yml
 dotfiles_update_weekday: "1"
 

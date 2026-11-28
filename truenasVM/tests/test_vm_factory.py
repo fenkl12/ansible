@@ -1,17 +1,35 @@
 import argparse
-import importlib.util
 import io
-import tempfile
 from pathlib import Path
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("vm_factory", Path(__file__).parents[1] / "scripts/vm_factory.py")
-factory = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(factory)
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+import vm_config
+import vm_factory as factory
+sys.path.pop(0)
 
 
 class FactoryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.vm = "test_IP40"
+        self.enterContext(patch.object(vm_config, "ROOT", self.root))
+        self.enterContext(patch.object(factory, "ROOT", self.root))
+
+    def write_vm(self):
+        path = vm_config.vm_file(self.vm)
+        vm_config.write_yaml(path, {
+            "network": {"ip_address": "10.0.203.40"},
+            "hardware": {"storage_pool": "WD1TB"},
+            "installation": {"ssh_public_key": "ssh-ed25519 test"},
+        })
+        return path
+
     def test_name_validation(self):
         self.assertEqual(factory.validate_base_name("web-1"), "web-1")
         for value in ("", "1web", "web_name", "web name"):
@@ -27,161 +45,89 @@ class FactoryTests(unittest.TestCase):
             [("web_IP40", "10.0.203.40"), ("web_IP50", "10.0.203.50"), ("web_IP60", "10.0.203.60")],
         )
 
+    @patch.object(factory, "neighbor_addresses", return_value=set())
+    @patch.object(factory, "api_get", return_value=[])
+    def test_allocations_include_vm_yaml(self, _api, _neighbors):
+        self.write_vm()
+        names, addresses = factory.discovered_allocations()
+        self.assertIn(self.vm, names)
+        self.assertIn("10.0.203.40", addresses)
+
     @patch.object(factory, "find_public_key", return_value=(Path("key.pub"), "ssh-ed25519 test"))
-    def test_register_configures_default_dotfiles_playbooks(self, _key):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            deployments = root / "deployments"
-            fleet_path = root / "fleet.json"
-            with patch.object(factory, "DEPLOYMENTS", deployments), patch.object(factory, "FLEET", fleet_path):
-                factory.register("test", "test_IP40", "10.0.203.40")
+    def test_register_writes_one_definition_without_guest_overrides(self, _key):
+        factory.register("test", self.vm, "10.0.203.40")
 
-            config = (deployments / "test_IP40" / "ansible-vars.yml").read_text(encoding="utf-8")
-            for playbook in factory.DEFAULT_DOTFILES_PLAYBOOKS:
-                self.assertIn(f"  - {factory.json.dumps(playbook)}\n", config)
-            registry = factory.json.loads(fleet_path.read_text(encoding="utf-8"))
-            self.assertIsNone(registry["deployments"]["test_IP40"]["core_profile"])
-            tfvars = factory.json.loads(
-                (deployments / "test_IP40" / "deployment.auto.tfvars.json").read_text()
-            )
-            self.assertEqual(tfvars["provisioning_phase"], "install")
+        config = vm_config.load_vm(self.vm)
+        self.assertEqual(list(vm_config.vm_dir(self.vm).iterdir()), [vm_config.vm_file(self.vm)])
+        self.assertEqual(config["guest"], {})
+        self.assertIsNone(config["core_profile"])
+        self.assertEqual(config["installation"]["provisioning_phase"], "install")
 
-    def test_list_flags_missing_deployment_config(self):
-        fleet = {
-            "deployments": {
-                "missing_IP40": {
-                    "ip_address": "10.0.203.40",
-                    "core_profile": None,
-                }
-            }
-        }
-        with tempfile.TemporaryDirectory() as directory, patch.object(
-            factory, "DEPLOYMENTS", Path(directory) / "deployments"
-        ), patch.object(factory, "load_fleet", return_value=fleet), patch(
-            "sys.stdout", new_callable=io.StringIO
-        ) as stdout:
+    def test_list_discovers_vm_definitions_and_base_markers(self):
+        self.write_vm()
+        vm_config.vm_dir("missing_IP50").mkdir()
+        vm_config.atomic_write(vm_config.build_dir(self.vm) / "base-configured.json", "{}")
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
             factory.cmd_list(argparse.Namespace())
-
-        self.assertIn("missing-config", stdout.getvalue())
+        self.assertEqual(stdout.getvalue().split(), [self.vm, "10.0.203.40", "base-ready", "unassigned"])
 
     def test_remove_deployment_refuses_existing_vm(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            deployment_dir = root / "deployments" / "test_IP40"
-            deployment_dir.mkdir(parents=True)
-            (deployment_dir / "deployment.auto.tfvars.json").write_text(
-                "{\"vm_name\": \"test_IP40\", \"ip_address\": \"10.0.203.40\", \"storage_pool\": \"WD1TB\"}\n",
-                encoding="utf-8",
-            )
-            with patch.object(factory, "DEPLOYMENTS", root / "deployments"), patch.object(factory, "api_get", return_value=[{"name": "test_IP40"}]):
-                with self.assertRaisesRegex(factory.FactoryError, "VM still exists"):
-                    factory.cmd_remove(argparse.Namespace(vm="test_IP40"))
+        path = self.write_vm()
+        with patch.object(factory, "api_get", return_value=[{"name": self.vm}]):
+            with self.assertRaisesRegex(factory.FactoryError, "VM still exists"):
+                factory.cmd_remove(argparse.Namespace(vm=self.vm))
+        self.assertTrue(path.is_file())
 
     def test_remove_deployment_refuses_existing_zvol(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            deployment_dir = root / "deployments" / "test_IP40"
-            deployment_dir.mkdir(parents=True)
-            (deployment_dir / "deployment.auto.tfvars.json").write_text(
-                "{\"vm_name\": \"test_IP40\", \"ip_address\": \"10.0.203.40\", \"storage_pool\": \"WD1TB\"}\n",
-                encoding="utf-8",
-            )
-            with patch.object(factory, "DEPLOYMENTS", root / "deployments"), patch.object(
-                factory, "api_get", side_effect=[[], [{"id": "WD1TB/test-ip40-disk0"}]]
-            ):
-                with self.assertRaisesRegex(factory.FactoryError, "Zvol still exists"):
-                    factory.cmd_remove(argparse.Namespace(vm="test_IP40"))
+        path = self.write_vm()
+        with patch.object(factory, "api_get", side_effect=[[], [{"id": "WD1TB/test-ip40-disk0"}]]):
+            with self.assertRaisesRegex(factory.FactoryError, "Zvol still exists"):
+                factory.cmd_remove(argparse.Namespace(vm=self.vm))
+        self.assertTrue(path.is_file())
 
-    def test_remove_deployment_removes_vm_files_and_fleet_entry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            deployments = root / "deployments"
-            deployment_dir = deployments / "test_IP40"
-            deployment_dir.mkdir(parents=True)
-            (deployment_dir / "deployment.auto.tfvars.json").write_text(
-                "{\"vm_name\": \"test_IP40\", \"ip_address\": \"10.0.203.40\", \"storage_pool\": \"WD1TB\"}\n",
-                encoding="utf-8",
-            )
-            build_dir = root / "build" / "test_IP40"
-            build_dir.mkdir(parents=True)
-            (build_dir / "inventory.yml").write_text("all:\n", encoding="utf-8")
-            secrets_dir = root / ".secrets"
-            secrets_dir.mkdir()
-            for suffix in ("console_password", "login_password", "login_password_hash"):
-                (secrets_dir / f"test_IP40.{suffix}").write_text("secret\n", encoding="utf-8")
-            fleet_path = root / "fleet.json"
-            fleet_path.write_text(
-                "{\"deployments\": {\"test_IP40\": {\"ip_address\": \"10.0.203.40\"}, \"other_IP50\": {\"ip_address\": \"10.0.203.50\"}}}\n",
-                encoding="utf-8",
-            )
-            with patch.object(factory, "ROOT", root), patch.object(factory, "DEPLOYMENTS", deployments), patch.object(
-                factory, "FLEET", fleet_path
-            ), patch.object(factory, "api_get", side_effect=[[], []]):
-                factory.cmd_remove(argparse.Namespace(vm="test_IP40"))
+    def test_remove_deployment_clears_its_config_state_and_working_files(self):
+        self.write_vm()
+        build_dir = vm_config.build_dir(self.vm)
+        state_path = vm_config.state_file(self.vm)
+        vm_config.atomic_write(build_dir / "inventory.yml", "all:\n")
+        vm_config.atomic_write(state_path, "{}\n")
+        secrets_dir = self.root / ".secrets"
+        for suffix in ("console_password", "login_password", "login_password_hash"):
+            vm_config.atomic_write(secrets_dir / f"{self.vm}.{suffix}", "secret\n")
 
-            self.assertFalse(deployment_dir.exists())
-            self.assertFalse(build_dir.exists())
-            self.assertFalse(any((root / ".secrets").iterdir()))
-            self.assertEqual(set(factory.json.loads(fleet_path.read_text())["deployments"]), {"other_IP50"})
+        with patch.object(factory, "api_get", side_effect=[[], []]):
+            factory.cmd_remove(argparse.Namespace(vm=self.vm))
 
-    def test_remove_deployment_allows_missing_build_directory(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            deployments = root / "deployments"
-            deployment_dir = deployments / "test_IP40"
-            deployment_dir.mkdir(parents=True)
-            (deployment_dir / "deployment.auto.tfvars.json").write_text(
-                "{\"vm_name\": \"test_IP40\", \"ip_address\": \"10.0.203.40\", \"storage_pool\": \"WD1TB\"}\n",
-                encoding="utf-8",
-            )
-            fleet_path = root / "fleet.json"
-            fleet_path.write_text("{\"deployments\": {\"test_IP40\": {}}}\n", encoding="utf-8")
-            with patch.object(factory, "ROOT", root), patch.object(factory, "DEPLOYMENTS", deployments), patch.object(
-                factory, "FLEET", fleet_path
-            ), patch.object(factory, "api_get", side_effect=[[], []]):
-                factory.cmd_remove(argparse.Namespace(vm="test_IP40"))
+        self.assertFalse(vm_config.vm_dir(self.vm).exists())
+        self.assertFalse(build_dir.exists())
+        self.assertFalse(state_path.parent.exists())
+        self.assertFalse(any(secrets_dir.iterdir()))
 
-            self.assertFalse(deployment_dir.exists())
-            self.assertEqual(factory.json.loads(fleet_path.read_text())["deployments"], {})
+    def test_remove_deployment_allows_missing_build_and_state_directories(self):
+        path = self.write_vm()
+        with patch.object(factory, "api_get", side_effect=[[], []]):
+            factory.cmd_remove(argparse.Namespace(vm=self.vm))
+        self.assertFalse(path.parent.exists())
 
-    def test_remove_unknown_deployment_keeps_fleet_unchanged(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            fleet_path = root / "fleet.json"
-            original = "{\"deployments\": {\"other_IP50\": {}}}\n"
-            fleet_path.write_text(original, encoding="utf-8")
-            with patch.object(factory, "DEPLOYMENTS", root / "deployments"), patch.object(factory, "FLEET", fleet_path):
-                with self.assertRaisesRegex(factory.FactoryError, "Unknown deployment"):
-                    factory.cmd_remove(argparse.Namespace(vm="missing_IP60"))
-
-            self.assertEqual(fleet_path.read_text(encoding="utf-8"), original)
+    def test_remove_unknown_deployment_leaves_other_vms_untouched(self):
+        path = self.write_vm()
+        with self.assertRaisesRegex(vm_config.ConfigError, "Unknown deployment"):
+            factory.cmd_remove(argparse.Namespace(vm="missing_IP60"))
+        self.assertTrue(path.is_file())
 
     def test_env_file_does_not_override_environment(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "env"
-            path.write_text("TRUENAS_API_KEY=file-value\n")
-            with patch.dict(factory.os.environ, {"TRUENAS_API_KEY": "session-value"}, clear=False):
-                factory.load_env_file(path)
-                self.assertEqual(factory.os.environ["TRUENAS_API_KEY"], "session-value")
+        path = self.root / "env"
+        path.write_text("TRUENAS_API_KEY=file-value\n")
+        with patch.dict(factory.os.environ, {"TRUENAS_API_KEY": "session-value"}, clear=False):
+            factory.load_env_file(path)
+            self.assertEqual(factory.os.environ["TRUENAS_API_KEY"], "session-value")
 
     @patch.object(factory, "api_get")
-    @patch.object(factory, "ping_in_use", return_value=False)
-    def test_preflight_blocks_existing_vm_without_state(self, _ping, api_get):
-        api_get.side_effect = [
-            {"version": "24.04.2.5"},
-            [{"name": "test_IP40"}],
-        ]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            deployment_dir = root / "test_IP40"
-            deployment_dir.mkdir(parents=True)
-            (deployment_dir / "deployment.auto.tfvars.json").write_text(
-                "{\"vm_name\": \"test_IP40\", \"ip_address\": \"10.0.203.40\", \"storage_pool\": \"WD1TB\"}\n",
-                encoding="utf-8",
-            )
-            with patch.object(factory, "DEPLOYMENTS", root):
-                with self.assertRaises(factory.FactoryError):
-                    factory.cmd_preflight(argparse.Namespace(vm="test_IP40"))
+    def test_preflight_blocks_existing_vm_without_state(self, api_get):
+        self.write_vm()
+        api_get.side_effect = [{"version": "24.04.2.5"}, [{"name": self.vm}]]
+        with self.assertRaisesRegex(factory.FactoryError, "this deployment has no state"):
+            factory.cmd_preflight(argparse.Namespace(vm=self.vm))
 
 
 if __name__ == "__main__":

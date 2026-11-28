@@ -19,20 +19,14 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import vm_config
+
 ROOT = Path(__file__).resolve().parents[1]
-FLEET = ROOT / "fleet.json"
-DEPLOYMENTS = ROOT / "deployments"
 SECRETS = ROOT / ".secrets" / "truenas.env"
 DEFAULT_URL = "https://10.0.203.171"
 SUFFIXES = range(20, 241, 10)
 NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9-]{1,40}$")
 IP_NAME_RE = re.compile(r"_IP(\d{1,3})$")
-DEFAULT_DOTFILES_PLAYBOOKS = (
-    "ansible_localPc/stow_zshrc.yml",
-    "ansible_localPc/stow_nvim.yml",
-    "ansible_localPc/stow_codex.yml",
-    "ansible_localPc/stow_myScripts.yml",
-)
 
 
 class FactoryError(RuntimeError):
@@ -69,19 +63,6 @@ def api_get(endpoint: str) -> Any:
             return json.load(response)
     except (HTTPError, URLError, TimeoutError) as exc:
         raise FactoryError(f"TrueNAS API request failed for {endpoint}: {exc}") from exc
-
-
-def load_fleet() -> dict[str, Any]:
-    if not FLEET.exists():
-        return {"deployments": {}}
-    return json.loads(FLEET.read_text(encoding="utf-8"))
-
-
-def atomic_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temporary.replace(path)
 
 
 def validate_base_name(name: str) -> str:
@@ -124,6 +105,9 @@ def neighbor_addresses() -> set[str]:
 def discovered_allocations() -> tuple[set[str], set[str]]:
     names: set[str] = set()
     addresses: set[str] = {"10.0.203.171"}
+    for name, config in vm_config.registered_vms():
+        names.add(name)
+        addresses.add(config["network"]["ip_address"])
     for vm in api_get("vm"):
         name = str(vm.get("name", ""))
         names.add(name)
@@ -134,9 +118,6 @@ def discovered_allocations() -> tuple[set[str], set[str]]:
         for alias in (interface.get("state") or {}).get("aliases", []):
             if alias.get("type") == "INET" and alias.get("address"):
                 addresses.add(alias["address"])
-    fleet = load_fleet().get("deployments", {})
-    names.update(fleet)
-    addresses.update(item["ip_address"] for item in fleet.values() if item.get("ip_address"))
     addresses.update(neighbor_addresses())
     return names, addresses
 
@@ -168,50 +149,31 @@ def find_public_key() -> tuple[Path, str]:
     raise FactoryError("No SSH public key found; set VM_SSH_PUBLIC_KEY to its path")
 
 
-def deployment_path(vm: str) -> Path:
-    return DEPLOYMENTS / vm
-
-
 def register(base_name: str, final_name: str, address: str) -> None:
     validate_base_name(base_name)
-    ipaddress.ip_address(address)
+    ipaddress.IPv4Address(address)
     expected_suffix = address.rsplit(".", 1)[1]
     if final_name != f"{base_name}_IP{expected_suffix}":
         raise FactoryError("VM name and IP suffix do not match")
-    target = deployment_path(final_name)
+    vm_config.require_migrated(final_name)
+    target = vm_config.vm_dir(final_name)
     if target.exists():
         raise FactoryError(f"Deployment already exists: {final_name}")
     _, key = find_public_key()
-    tfvars = {
-        "vm_name": final_name,
-        "ip_address": address,
-        "ssh_public_key": key,
-        "vcpus": 2,
-        "memory_mb": 4096,
-        "disk_size_gb": 40,
-        "storage_pool": "WD1TB",
-        "nic_attach": "enp3s0",
-        "provisioning_phase": "install",
-    }
-    ansible_vars = (
-        "---\n"
-        "dotfiles_repo: 'http://10.0.10.20:7000/fenkil/dotfiles.git'\n"
-        "dotfiles_nested_playbooks:\n"
-        + "".join(f"  - {json.dumps(playbook)}\n" for playbook in DEFAULT_DOTFILES_PLAYBOOKS)
-        + "nfs_server: '10.0.203.171'\n"
-        "nfs_media_export: '/mnt/tank/media'\n"
-        "nfs_media_mount: '/mnt/tn_media'\n"
-    )
-    target.mkdir(parents=True)
-    atomic_json(target / "deployment.auto.tfvars.json", tfvars)
-    (target / "ansible-vars.yml").write_text(ansible_vars, encoding="utf-8")
-    fleet = load_fleet()
-    fleet.setdefault("deployments", {})[final_name] = {
-        "base_name": base_name,
-        "ip_address": address,
+    config = {
         "core_profile": None,
+        "network": {"ip_address": address, "nic_attach": "enp3s0"},
+        "hardware": {"vcpus": 2, "memory_mb": 4096, "disk_size_gb": 40, "storage_pool": "WD1TB"},
+        "installation": {"provisioning_phase": "install", "ssh_public_key": key},
+        "guest": {},
     }
-    atomic_json(FLEET, fleet)
+    vm_config.validate_vm(final_name, config)
+    target.mkdir(parents=True)
+    try:
+        vm_config.write_yaml(vm_config.vm_file(final_name), config)
+    except OSError:
+        target.rmdir()
+        raise
 
 
 def cmd_create(_: argparse.Namespace) -> None:
@@ -247,56 +209,46 @@ def cmd_suggest(args: argparse.Namespace) -> None:
 
 
 def cmd_list(_: argparse.Namespace) -> None:
-    deployments = load_fleet().get("deployments", {})
+    deployments = list(vm_config.registered_vms())
     if not deployments:
         print("No deployments registered")
         return
-    for name, item in sorted(deployments.items()):
-        marker = ROOT / "build" / name / "base-configured.json"
-        config = deployment_path(name) / "deployment.auto.tfvars.json"
-        if not config.is_file():
-            base_status = "missing-config"
-        else:
-            base_status = "base-ready" if marker.is_file() else "base-pending"
-        profile = item.get("core_profile") or "unassigned"
-        print(f"{name:<36} {item['ip_address']:<16} {base_status:<13} {profile}")
+    for name, config in deployments:
+        marker = vm_config.build_dir(name) / "base-configured.json"
+        base_status = "base-ready" if marker.is_file() else "base-pending"
+        address = config["network"]["ip_address"]
+        profile = config.get("core_profile") or "unassigned"
+        print(f"{name:<36} {address:<16} {base_status:<13} {profile}")
 
 
 def cmd_remove(args: argparse.Namespace) -> None:
-    target = deployment_path(args.vm)
-    if target.resolve().parent != DEPLOYMENTS.resolve():
-        raise FactoryError("Invalid deployment name")
+    target = vm_config.vm_dir(args.vm)
     deployment = get_deployment(args.vm)
     vm_names = {vm.get("name") for vm in api_get("vm")}
     if deployment["vm_name"] in vm_names:
         raise FactoryError(f"VM still exists: {deployment['vm_name']}; destroy it before removing the deployment")
-    zvol_name = f"{deployment['storage_pool']}/{deployment['vm_name'].lower().replace('_', '-')}-disk0"
+    zvol_name = f"{deployment.get('storage_pool', 'WD1TB')}/{deployment['vm_name'].lower().replace('_', '-')}-disk0"
     datasets = {item.get("id") for item in api_get("pool/dataset")}
     if zvol_name in datasets:
         raise FactoryError(f"Zvol still exists: {zvol_name}; run make destroy-disk VM={args.vm} first")
 
-    build_target = ROOT / "build" / args.vm
-    if build_target.resolve().parent != (ROOT / "build").resolve():
-        raise FactoryError("Invalid deployment name")
-    shutil.rmtree(target)
-    if build_target.exists():
-        shutil.rmtree(build_target)
+    build_target = vm_config.build_dir(args.vm)
+    state_target = vm_config.state_file(args.vm).parent
+    for directory in (target, build_target, state_target):
+        if directory.resolve().parent != directory.parent.resolve():
+            raise FactoryError("Invalid deployment directory")
+    for directory in (state_target, build_target, target):
+        if directory.exists():
+            shutil.rmtree(directory)
     for secret_name in (f"{args.vm}.console_password", f"{args.vm}.login_password", f"{args.vm}.login_password_hash"):
         secret_path = ROOT / ".secrets" / secret_name
         if secret_path.exists():
             secret_path.unlink()
-    fleet = load_fleet()
-    fleet.setdefault("deployments", {}).pop(args.vm, None)
-    atomic_json(FLEET, fleet)
     print(f"Removed deployment files: {target.relative_to(ROOT)}")
-    print(f"Removed fleet entry: {args.vm}")
 
 
 def get_deployment(vm: str) -> dict[str, Any]:
-    path = deployment_path(vm) / "deployment.auto.tfvars.json"
-    if not path.is_file():
-        raise FactoryError(f"Unknown deployment: {vm}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return vm_config.tofu_inputs(vm, vm_config.load_vm(vm))
 
 
 def cmd_preflight(args: argparse.Namespace) -> None:
@@ -305,7 +257,7 @@ def cmd_preflight(args: argparse.Namespace) -> None:
     version = str(system.get("version", ""))
     if "24.04" not in version:
         raise FactoryError(f"Expected TrueNAS 24.04, found {version}; validate provider compatibility")
-    state_exists = (deployment_path(args.vm) / "terraform.tfstate").exists()
+    state_exists = vm_config.state_file(args.vm).exists()
     existing_vm_names = {vm.get("name") for vm in api_get("vm")}
     # Never let a fresh deployment provision over an already-existing TrueNAS VM name.
     if deployment["vm_name"] in existing_vm_names and not state_exists:
@@ -313,7 +265,7 @@ def cmd_preflight(args: argparse.Namespace) -> None:
     if not state_exists and ping_in_use(deployment["ip_address"]):
         raise FactoryError(f"IP responds before first deployment: {deployment['ip_address']}")
     datasets = {item.get("id") for item in api_get("pool/dataset")}
-    zvol_name = f"{deployment['storage_pool']}/{deployment['vm_name'].lower().replace('_', '-')}-disk0"
+    zvol_name = f"{deployment.get('storage_pool', 'WD1TB')}/{deployment['vm_name'].lower().replace('_', '-')}-disk0"
     if zvol_name in datasets and not state_exists:
         raise FactoryError(f"Zvol exists but this deployment has no state: {zvol_name}")
     print(f"Preflight OK: {deployment['vm_name']} on {version}")
@@ -321,15 +273,14 @@ def cmd_preflight(args: argparse.Namespace) -> None:
 
 def cmd_inventory(args: argparse.Namespace) -> None:
     deployment = get_deployment(args.vm)
-    out = ROOT / "build" / args.vm / "inventory.yml"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(
+    out = vm_config.build_dir(args.vm) / "inventory.yml"
+    vm_config.atomic_write(
+        out,
         "all:\n  hosts:\n"
         f"    {deployment['vm_name']}:\n"
         f"      ansible_host: {deployment['ip_address']}\n"
         "      ansible_user: fenkil\n"
         "      ansible_become: true\n",
-        encoding="utf-8",
     )
     print(out.relative_to(ROOT))
 
@@ -373,7 +324,7 @@ def main() -> int:
         args = parser().parse_args()
         args.func(args)
         return 0
-    except (FactoryError, KeyboardInterrupt) as exc:
+    except (FactoryError, vm_config.ConfigError, OSError, ValueError, KeyboardInterrupt) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

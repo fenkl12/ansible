@@ -1,4 +1,6 @@
 .secrets/
+.state/
+.venv/
 .tools/
 .terraform/
 *.tfstate

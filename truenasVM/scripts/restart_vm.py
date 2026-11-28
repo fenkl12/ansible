@@ -4,16 +4,13 @@
 from __future__ import annotations
 
 import argparse
-import json
-from pathlib import Path
 import sys
 import time
 from typing import Any
 
-from truenas_ops import api
+from truenas_ops import OpsError, api, deployment as load_deployment
 
 
-ROOT = Path(__file__).resolve().parents[1]
 STOP_TIMEOUT = 180
 START_TIMEOUT = 60
 START_STABILITY = 5
@@ -87,10 +84,7 @@ def start_and_wait(vm_id: int) -> dict[str, Any]:
 
 
 def deployment_vm(deployment_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    path = ROOT / "deployments" / deployment_name / "deployment.auto.tfvars.json"
-    if not path.is_file():
-        raise RestartError(f"Unknown deployment: {deployment_name}")
-    deployment = json.loads(path.read_text(encoding="utf-8"))
+    deployment = load_deployment(deployment_name)
     return deployment, find_vm(name=deployment["vm_name"])
 
 
@@ -139,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         (start if args.start else restart)(args.deployment)
         return 0
-    except (RestartError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (RestartError, OpsError, OSError, ValueError, KeyError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

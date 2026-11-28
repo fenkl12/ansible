@@ -1,0 +1,14 @@
+core_profile: databases
+network:
+  ip_address: 10.0.203.60
+  nic_attach: enp3s0
+hardware:
+  vcpus: 2
+  memory_mb: 1440
+  disk_size_gb: 40
+  storage_pool: WD1TB
+installation:
+  provisioning_phase: bootstrap
+  ssh_public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII9ofPms4PjqtSedprBchsKVzZMJJI4WJZinSDpQcfAf fen@gmail.com
+guest:
+  dotfiles_nested_playbooks: []

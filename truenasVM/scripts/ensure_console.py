@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Idempotently ensure a TrueNAS SPICE display for one deployment."""
 
-import json
-from pathlib import Path
 import sys
 
 from console_password import password_for_vm
-from truenas_ops import api
+from truenas_ops import OpsError, api, deployment as load_deployment
 
 if len(sys.argv) != 2:
     raise SystemExit("usage: ensure_console.py <deployment-name>")
 
-root = Path(__file__).resolve().parents[1]
 name = sys.argv[1]
-deployment = json.loads((root / "deployments" / name / "deployment.auto.tfvars.json").read_text())
+try:
+    deployment = load_deployment(name)
+except (OpsError, OSError) as exc:
+    raise SystemExit(f"ERROR: {exc}") from exc
 vm = next((item for item in api("vm") if item.get("name") == deployment["vm_name"]), None)
 if not vm:
     raise SystemExit("VM was not found")

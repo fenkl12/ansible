@@ -1,4 +1,6 @@
 ---
+requires_backup_storage: false
+
 mcp_docs_project_directory: /opt/mcp-docs
 mcp_docs_context7_version: "4.1.0"
 mcp_docs_port: 8080

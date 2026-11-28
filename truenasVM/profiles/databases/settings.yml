@@ -1,6 +1,8 @@
 ---
+requires_backup_storage: false
+
 # Leave empty to derive the hostname from the registered VM name.
-# Override docker_main_hostname in deployments/<vm>/ansible-vars.yml when needed.
+# Set docker_main_hostname under guest in vms/<vm>/vm.yml to override it.
 docker_main_hostname: ""
 docker_main_user: fenkil
 # Enable only after the VM can reach the TrueNAS NFS address (normally via a bridge).
