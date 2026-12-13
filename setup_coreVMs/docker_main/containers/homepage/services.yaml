@@ -32,6 +32,21 @@
             slug: statuspageslug
             fields: ["up", "down", "uptime", "incident"]
 
+    - Llama-Swap:
+        icon: llama.png
+        href: http://10.0.234.16:8111/ui/
+        description: Llama-Swap
+
+    - VoiceChat Python:
+        icon: audio.png
+        href: https://10.0.234.16:7015
+        description: VoiceChat Python
+
+    - VoiceChat JS:
+        icon: audio.png
+        href: https://10.0.234.16:7016
+        description: VoiceChat JS
+
 - Media:
     - Jellyfin-VM:
         icon: jellyfin.png
@@ -264,6 +279,31 @@
         href: http://10.0.203.30:3000
         description: Obsidian.
 
+- APIs:
+    - LlamaSwap RAG API:
+        href: http://10.0.234.16:8105
+        description: LlamaSwap RAG API
+    - Kokoro TTS API:
+        href: http://10.0.234.16:8880/v1/models
+        description: Available models
+    - Pi Memory CPU Embeddings:
+        href: http://10.0.234.16:8114/v1/models
+        description: Available models
+    - MyGantt API:
+        href: http://10.0.234.16:5174/health
+        description: API health check
+    - Speaches STT:
+        href: http://10.0.234.16:9990
+        description: Speaches STT
+
+- Work PC only:
+    - Complaints Analyzer:
+        href: http://127.0.0.1:7123
+        description: Open on the work PC
+    - SOP Quality Explorer:
+        href: http://127.0.0.1:7420
+        description: Open on the work PC
+
 - Work-PC-Docker-Apps:
     - MarkItDown converter:
         icon: markdown.png
@@ -271,116 +311,47 @@
         description: MarkItDown converter
     - Llama-Swap:
         icon: llama.png
-        href: http://10.0.234.16:8111
+        href: http://10.0.234.16:8111/ui/
         description: Llama-Swap
-    - VoiceChat-python:
-        icon: resume.png
-        href: http://10.0.234.16:7015
-        description: VoiceChat-python
-    - VoiceChat-js:
-        icon: resume.png
-        href: http://10.0.234.16:7016
-        description: VoiceChat-js
+    - VoiceChat Python:
+        icon: audio.png
+        href: https://10.0.234.16:7015
+        description: VoiceChat Python
+    - VoiceChat JS:
+        icon: audio.png
+        href: https://10.0.234.16:7016
+        description: VoiceChat JS
+    - SayDo:
+        href: https://10.0.234.16:7018
+        description: SayDo
     - Resume builder:
         icon: resume.png
         href: http://10.0.234.16:7019
         description: Resume builder
-    - Change control helper:
-        icon: changecontrol.png
-        href: http://10.0.234.16:7001
-        description: Change control helper
-    - Change Control JS Frontend:
-        icon: react.png
-        href: http://10.0.234.16:7101
-        description: Change Control JS Frontend
-    - QE Completion (Gradio):
-        icon: QE.png
-        href: http://10.0.234.16:7011
-        description: QE Completion (Gradio)
-    - QE Helper JS Frontend:
-        icon: react.png
-        href: http://10.0.234.16:7111
-        description: QE Helper JS Frontend
-    - Email analysis:
-        icon: email.png
-        href: http://10.0.234.16:7003
-        description: Email analysis
-    - SOP reviewer:
-        icon: sop.png
-        href: http://10.0.234.16:7004
-        description: SOP reviewer
-    - SOP Reviewer JS Frontend:
-        icon: react.png
-        href: http://10.0.234.16:7401
-        description: SOP Reviewer JS Frontend
-    - WorkSimpleRAG:
-        icon: worksimplerag.png
-        href: http://10.0.234.16:7005
-        description: WorkSimpleRAG
-    - Root cause analysis:
-        icon: rootcause.png
-        href: http://10.0.234.16:7002
-        description: Root cause analysis
-    - WorkVault (document management):
-        icon: workvault.png
-        href: http://10.0.234.16:7006
-        description: WorkVault (document management)
-    - COA Analyzer (certificate analysis):
-        icon: coa.png
-        href: http://10.0.234.16:7007
-        description: COA Analyzer (certificate analysis)
-    - Simple invoice verifier:
-        icon: invoice.png
-        href: http://10.0.234.16:7009
-        description: Simple invoice verifier
-    - Audit checklist application:
-        icon: audit.png
-        href: http://10.0.234.16:7010
-        description: Audit checklist application
-    - Language learning (FastRTC):
-        icon: language.png
-        href: http://10.0.234.16:7014
-        description: Language learning (FastRTC)
-    - Voice Chat Application:
-        icon: audio.png
-        href: http://10.0.234.16:7015
-        description: Voice Chat Application
-    - Work meeting notes:
-        icon: notes.png
-        href: http://10.0.234.16:7018
-        description: Work meeting notes
-    - COA DeepSeek OCR analyzer:
-        icon: coa.png
-        href: http://10.0.234.16:7021
-        description: COA DeepSeek OCR analyzer
-    - MindCore Gateway:
-        icon: gateway.png
-        href: http://10.0.234.16:5100
-        description: MindCore Gateway
-
-- APIs:
-    - Change Control JS Backend:
-        href: http://10.0.234.16:7100
-    - QE Helper JS Backend:
-        href: http://10.0.234.16:7112
-    - SOP Reviewer JS Backend:
-        href: http://10.0.234.16:7400
-    - MindCore RAG API:
-        href: http://10.0.234.16:5101
-    - MindCore CC API:
-        href: http://10.0.234.16:5102
-    - MindCore QE API:
-        href: http://10.0.234.16:5103
+    - Strata:
+        href: http://10.0.234.16:8113
+        description: Strata
+    - AudioCPP:
+        href: http://10.0.234.16:8112
+        description: AudioCPP
+    - LlamaSwap RAG:
+        href: http://10.0.234.16:7105
+        description: LlamaSwap RAG
+    - OpenJEV Document Linter:
+        href: http://10.0.234.16:7121
+        description: OpenJEV Document Linter
+    - OCR-JEV:
+        href: http://10.0.234.16:7122
+        description: OCR-JEV
+    - Personal Calendar:
+        href: http://10.0.234.16:7430
+        description: Personal Calendar
+    - MyGantt:
+        href: http://10.0.234.16:5173
+        description: MyGantt
     - Langfuse Server:
         href: http://10.0.234.16:2200
-    - Speech synthesis API:
-        href: http://10.0.234.16:8000
-    - Simple invoice verifier API:
-        href: http://10.0.234.16:8002
-    - Kokoro TTS API:
-        href: http://10.0.234.16:8880
-    - Langfuse Database:
-        href: http://10.0.234.16:5432
+        description: Langfuse Server
 
 - CT Docker:
     - Portainer:
