@@ -1,0 +1,28 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: ntfy
+    command: serve
+    user: "1000:1000"
+    restart: unless-stopped
+    ports:
+      - "8097:8080"
+    # Private, mode 0600. Ansible copies this alongside the Compose file.
+    env_file: ./agent.env
+    environment:
+      TZ: America/Toronto
+      NTFY_LISTEN_HTTP: ":8080"
+      NTFY_BASE_URL: https://10.0.10.30:8098
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_AUTH_FILE: /var/cache/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+    volumes:
+      - /home/fenkil/pcData/ntfy/data:/var/cache/ntfy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO- http://127.0.0.1:8080/v1/health | grep -q '"healthy":true'
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -7,6 +7,7 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=America/Toronto
+      - ALLOW_IANA_PRIVATE_HOSTS=10.0.10.30
       - PLAYWRIGHT_DRIVER_URL=ws://browser-sockpuppet-chrome:3000
       - EXTRA_PACKAGES=changedetection.io-cloak-browser
     volumes:
