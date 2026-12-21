@@ -137,30 +137,14 @@
           url: http://10.0.10.30:32768
           username: username
           password: password
-    - Gluetun:
-        icon: gluetun.png
-        href: http://10.0.10.30:6881
-        description: VPN service container using Gluetun.
-    - qBittorrent:
-        icon: qbittorrent.png
-        href: http://10.0.10.30:8085
-        description: qBittorrent client with web UI.
-    - Jackett:
-        icon: jackett.png
-        href: http://10.0.10.30:9117
-        description: Jackett indexer service.
-    - Sonarr:
-        icon: sonarr.png
-        href: http://10.0.10.30:8989
-        description: Sonarr TV show manager.
-    - Radarr:
-        icon: radarr.png
-        href: http://10.0.10.30:7878
-        description: Radarr Movie show manager.
     - Prowlarr:
         icon: prowlarr.png
         href: http://10.0.10.30:9696
-        description: Prowlarr indexer manager.
+        description: Search indexers and send torrents to qBittorrent.
+    - qBittorrent:
+        icon: qbittorrent.png
+        href: http://10.0.10.30:8085
+        description: Manage downloads and assign media categories.
     - DumbPad:
         icon: pad.png
         href: http://10.0.10.30:3030

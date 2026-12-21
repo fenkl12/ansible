@@ -1,138 +1,90 @@
-version: "3"
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# All clients share Gluetun's network. Use localhost for internal connections.
+x-vpn-client: &vpn-client
+  network_mode: "service:gluetun"
+  restart: unless-stopped
+  logging: *logging
+  depends_on: &vpn-ready
+    gluetun:
+      condition: service_healthy
+      restart: true
+
 services:
   gluetun:
     image: qmcgaw/gluetun
     container_name: gluetun
-    # line above must be uncommented to allow external containers to connect.
-    # See https://github.com/qdm12/gluetun-wiki/blob/main/setup/connect-a-container-to-gluetun.md#external-container-to-gluetun
+    restart: unless-stopped
+    logging: *logging
     cap_add:
       - NET_ADMIN
     devices:
       - /dev/net/tun:/dev/net/tun
     ports:
-      - 6881:6881
-      - 6881:6881/udp
-      - 8085:8085 # qbittorrent
-      - 9117:9117 # Jackett
-      - 8989:8989 # Sonarr
-      - 9696:9696 # Prowlarr
-      - 6969:6969 # Whisparr
-      - 7878:7878 # Radarr
-      - 8191:8191 # FlareSolverr
+      - "8085:8085" # qBittorrent
+      - "9696:9696" # Prowlarr
     volumes:
-      - /home/fenkil/pcData/arr-stack:/gluetun
+      - /home/fenkil/pcData/arr-stack/gluetun:/gluetun
+    # Ansible skips dotfiles. Keep OPENVPN_USER and OPENVPN_PASSWORD in
+    # the untracked vpn.env (mode 0600) beside this file on the deploy host.
+    env_file:
+      - ./vpn.env
     environment:
-      - VPN_SERVICE_PROVIDER=nordvpn
-      - VPN_TYPE=openvpn
-      # OpenVPN:
-      - OPENVPN_USER=fWFpmfBnoXrFQcGemFWWjHrq
-      - OPENVPN_PASSWORD=c3AnVBB3qCwn3RMy7qUY32k9 
-      # Wireguard:
-      #- WIREGUARD_PRIVATE_KEY=<YOUR_PRIVATE_KEY> # See https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/nordvpn.md#obtain-your-wireguard-private-key
-      #- WIREGUARD_ADDRESSES=10.5.0.2/32
-      # Timezone for accurate log times
-      - TZ=America/Toronto
-      # Server list updater
-      # See https://github.com/qdm12/gluetun-wiki/blob/main/setup/servers.md#update-the-vpn-servers-list
-      - UPDATER_PERIOD=24h
+      VPN_SERVICE_PROVIDER: nordvpn
+      VPN_TYPE: openvpn
+      TZ: America/Toronto
+      UPDATER_PERIOD: 24h
 
   qbittorrent:
+    <<: *vpn-client
     image: lscr.io/linuxserver/qbittorrent
     container_name: qbittorrent
-    network_mode: "service:gluetun"
+    stop_grace_period: 60s
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/Toronto
-      - WEBUI_PORT=8085
+      PUID: "1000"
+      PGID: "1000"
+      TZ: America/Toronto
+      WEBUI_PORT: "8085"
     volumes:
       - /home/fenkil/pcData/arr-stack/qbittorrent:/config
       - /mnt/tn_media/downloads:/downloads
-    depends_on:
-      - gluetun
-    restart: always
-
-  jackett:
-    image: lscr.io/linuxserver/jackett:latest
-    container_name: jackett
-    network_mode: "service:gluetun"
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/Toronto
-      - AUTO_UPDATE=true #optional
-      - RUN_OPTS= #optional
-    volumes:
-      - /home/fenkil/pcData/arr-stack/jackett/data:/config
-      - /home/fenkil/pcData/arr-stack/jackett/downloads:/downloads
-    restart: unless-stopped
-
-  sonarr:
-    image: lscr.io/linuxserver/sonarr:latest
-    container_name: sonarr
-    network_mode: "service:gluetun"
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/Toronto
-    volumes:
-      - /home/fenkil/pcData/arr-stack/sonarr/data:/config
-      - /mnt/tn_media/TVShows:/tv #optional
-    restart: unless-stopped
+      # Set these category save paths in qBittorrent.
+      - /mnt/tn_media/Movies:/movies
+      - /mnt/tn_media/TVShows:/tv
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "-o", "/dev/null", "http://127.0.0.1:8085/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   prowlarr:
+    <<: *vpn-client
     image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
-    network_mode: "service:gluetun"
+    depends_on:
+      <<: *vpn-ready
+      qbittorrent:
+        condition: service_healthy
+        restart: true
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/Toronto
+      PUID: "1000"
+      PGID: "1000"
+      TZ: America/Toronto
     volumes:
       - /home/fenkil/pcData/arr-stack/prowlarr/data:/config
-    restart: unless-stopped
 
+  # Prowlarr reaches this proxy at http://localhost:8191.
   flaresolverr:
+    <<: *vpn-client
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
-    network_mode: "service:gluetun"
     environment:
-      - LOG_LEVEL=info
-      - LOG_HTML=false
-      - CAPTCHA_SOLVER=none
-      - TZ=America/Toronto
-    depends_on:
-      - gluetun
-    restart: unless-stopped
-
-  # whisparr:
-  #   image: hotio/whisparr:nightly
-  #   container_name: whisparr
-  #   network_mode: "service:gluetun"
-  #   environment:
-  #     - PUID=1000
-  #     - PGID=1000
-  #     - TZ=America/Toronto
-  #   volumes:
-  #     - /home/fenkil/pcData/arr-stack/whisparr/config:/config
-  #     - /home/fenkil/pcData/arr-stack/whisparr/data:/data
-  #     - /home/fenkil/pcData/arr-stack/whisparr/downloadclient-downloads:/downloads #optional
-  #   restart: unless-stopped
-
-  radarr:
-    image: hotio/radarr:nightly
-    container_name: radarr
-    network_mode: "service:gluetun"
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=America/Toronto
-    volumes:
-      - /home/fenkil/pcData/arr-stack/radarr/config:/config
-      - /home/fenkil/pcData/arr-stack/radarr/data:/data
-      - /mnt/tn_media/Movies:/movies #optional
-    restart: unless-stopped
-
-
-
-    ## as all the services are in the same gluetun network - to connect to qbittorrent, leave localhost and only change the port
+      LOG_LEVEL: info
+      LOG_HTML: "false"
+      CAPTCHA_SOLVER: none
+      TZ: America/Toronto
