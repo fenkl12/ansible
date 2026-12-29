@@ -10,6 +10,31 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
+  # Export the public CA for browser setup without publishing it over HTTP.
+  export-root-cert:
+    image: caddy:2
+    depends_on:
+      - caddy
+    network_mode: none
+    volumes:
+      - caddy_data:/data:ro
+      - ./certs:/export
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cd /data
+        for attempt in $$(seq 1 30); do
+          if grep -q 'END CERTIFICATE' caddy/pki/authorities/local/root.crt 2>/dev/null; then
+            cp caddy/pki/authorities/local/root.crt /export/root.crt.tmp
+            chmod 0644 /export/root.crt.tmp
+            mv -f /export/root.crt.tmp /export/caddy-local-root.crt
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "Caddy root certificate unavailable after 30 seconds" >&2
+        exit 1
+
 volumes:
   caddy_data:
   caddy_config:
